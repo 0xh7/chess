@@ -1,0 +1,40 @@
+# build output
+/build/
+/cmake-build/
+/out/
+/build-test/
+/build-win/
+
+# cmake
+/CMakeFiles/
+/CMakeCache.txt
+/cmake_install.cmake
+/CTestTestfile.cmake
+/DartConfiguration.tcl
+/Makefile.cmake
+/compile_commands.json
+
+# objects and libs
+*.o
+*.obj
+*.d
+*.a
+*.lib
+*.so
+*.dll
+*.exe
+
+
+/chess
+/chess_asan
+
+
+*.tmp
+*.log
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
