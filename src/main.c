@@ -20,7 +20,7 @@ static int move_is_capture(Game *g, Move m, int mtype) {
     return board_get(&g->board, m.to_row, m.to_col).type != EMPTY || mtype == 2;
 }
 
-static int find_src_for_pawn(Game *g, int to_row, int to_col, int from_file, int capture_required, Move *out) {
+static int find_src_for_pawn(Game *g, int to_row, int to_col, int from_file, int want_cap, Move *out) {
     Color c = g->current_turn;
     int found = 0;
 
@@ -34,7 +34,7 @@ static int find_src_for_pawn(Game *g, int to_row, int to_col, int from_file, int
             int mtype = classify_move(g, test);
             if (mtype == -1) continue;
             if (!simulate_legal(g, test, mtype)) continue;
-            if (capture_required >= 0 && move_is_capture(g, test, mtype) != capture_required)
+            if (want_cap >= 0 && move_is_capture(g, test, mtype) != want_cap)
                 continue;
 
             *out = test;
@@ -45,7 +45,7 @@ static int find_src_for_pawn(Game *g, int to_row, int to_col, int from_file, int
 }
 
 static int find_src_for_piece(Game *g, PieceType type, int to_row, int to_col,
-                              int from_file, int from_rank, int capture_required, Move *out) {
+                              int from_file, int from_rank, int want_cap, Move *out) {
     Color c = g->current_turn;
     int found = 0;
 
@@ -60,7 +60,7 @@ static int find_src_for_piece(Game *g, PieceType type, int to_row, int to_col,
             int mtype = classify_move(g, test);
             if (mtype == -1) continue;
             if (!simulate_legal(g, test, mtype)) continue;
-            if (capture_required >= 0 && move_is_capture(g, test, mtype) != capture_required)
+            if (want_cap >= 0 && move_is_capture(g, test, mtype) != want_cap)
                 continue;
 
             *out = test;
@@ -132,12 +132,12 @@ static int parse_piece_san(Game *g, char *input, Move *m) {
 
     int from_file = -1;
     int from_rank = -1;
-    int capture_required = -1;
+    int want_cap = -1;
 
     for (int i = 1; i < len - 2; i++) {
         char ch = input[i];
         if (ch == 'x') {
-            capture_required = 1;
+            want_cap = 1;
             continue;
         }
 
@@ -160,7 +160,7 @@ static int parse_piece_san(Game *g, char *input, Move *m) {
         return 0;
     }
 
-    return find_src_for_piece(g, type, to_row, to_col, from_file, from_rank, capture_required, m);
+    return find_src_for_piece(g, type, to_row, to_col, from_file, from_rank, want_cap, m);
 }
 
 static int parse_pawn_san(Game *g, char *input, Move *m) {
@@ -181,7 +181,7 @@ static int parse_pawn_san(Game *g, char *input, Move *m) {
         return find_src_for_pawn(g, to_row, to_col, from_file, 1, m);
     }
 
-    // allow captures without x e.g ed5 
+    // accept pawn captures written as ed5 too
     if (len == 3 && input[0] >= 'a' && input[0] <= 'h') {
         int from_file = input[0] - 'a';
         return find_src_for_pawn(g, to_row, to_col, from_file, -1, m);
@@ -216,6 +216,25 @@ static int parse_coordinate_input(char *input, Move *m, PieceType *promo_type, i
     return 1;
 }
 
+static int parse_castle_san(Game *g, const char *san, Move *m) {
+    int kingside;
+    int row;
+
+    if (strcmp(san, "O-O") == 0 || strcmp(san, "0-0") == 0)
+        kingside = 1;
+    else if (strcmp(san, "O-O-O") == 0 || strcmp(san, "0-0-0") == 0)
+        kingside = 0;
+    else
+        return 0;
+
+    row = (g->current_turn == WHITE) ? 7 : 0;
+    m->from_row = row;
+    m->from_col = 4;
+    m->to_row = row;
+    m->to_col = kingside ? 6 : 2;
+    return 1;
+}
+
 static int resolve_input(Game *g, char *input, Move *m, PieceType *promo_type, int *has_promotion) {
     char san[INPUT_BUF_SIZE];
     int resolved = 0;
@@ -233,19 +252,7 @@ static int resolve_input(Game *g, char *input, Move *m, PieceType *promo_type, i
         if (!parse_promotion_suffix(san, promo_type, has_promotion))
             return 0;
 
-        if (strcmp(san, "O-O") == 0 || strcmp(san, "0-0") == 0) {
-            int row = (g->current_turn == WHITE) ? 7 : 0;
-            m->from_row = row;
-            m->from_col = 4;
-            m->to_row = row;
-            m->to_col = 6;
-            resolved = 1;
-        } else if (strcmp(san, "O-O-O") == 0 || strcmp(san, "0-0-0") == 0) {
-            int row = (g->current_turn == WHITE) ? 7 : 0;
-            m->from_row = row;
-            m->from_col = 4;
-            m->to_row = row;
-            m->to_col = 2;
+        if (parse_castle_san(g, san, m)) {
             resolved = 1;
         } else if (san[0] >= 'A' && san[0] <= 'Z') {
             resolved = parse_piece_san(g, san, m);

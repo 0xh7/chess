@@ -23,6 +23,29 @@ static int is_light_sq(int row, int col) {
     return (row + col) % 2 == 0;
 }
 
+static void print_ui_color(int on) {
+    if (on)
+        printf("\033[1;36m");
+}
+
+static void print_ui_reset(int on) {
+    if (on)
+        printf("\033[0m");
+}
+
+static void print_files(int color_on) {
+    print_ui_color(color_on);
+    printf("    a  b  c  d  e  f  g  h");
+    print_ui_reset(color_on);
+    printf("\n");
+}
+
+static void print_rank_num(int rank, int color_on) {
+    print_ui_color(color_on);
+    printf("%d", rank);
+    print_ui_reset(color_on);
+}
+
 static void print_cell(Piece p, int row, int col, int colored) {
     const char *glyph = piece_to_utf8(p);
 
@@ -101,12 +124,7 @@ void board_print(Board *b) {
     int color_on = use_color();
 
     printf("\n");
-    if (color_on)
-        printf("\033[1;36m");
-    printf("    a  b  c  d  e  f  g  h");
-    if (color_on)
-        printf("\033[0m");
-    printf("\n");
+    print_files(color_on);
 
     if (!unicode_on) {
         printf("   ------------------------\n");
@@ -120,30 +138,20 @@ void board_print(Board *b) {
         printf("   ------------------------\n");
     } else {
         for (int row = 0; row < BOARD_SIZE; row++) {
-            if (color_on)
-                printf("\033[1;36m");
-            printf("%d ", BOARD_SIZE - row);
-            if (color_on)
-                printf("\033[0m");
+            print_rank_num(BOARD_SIZE - row, color_on);
+            printf(" ");
 
             for (int col = 0; col < BOARD_SIZE; col++)
                 print_cell(b->squares[row][col], row, col, color_on);
 
-            if (color_on)
-                printf("\033[1;36m");
-            printf(" %d", BOARD_SIZE - row);
-            if (color_on)
-                printf("\033[0m");
+            printf(" ");
+            print_rank_num(BOARD_SIZE - row, color_on);
             printf("\n");
         }
     }
 
-    if (color_on)
-        printf("\033[1;36m");
-    printf("    a  b  c  d  e  f  g  h");
-    if (color_on)
-        printf("\033[0m");
-    printf("\n\n");
+    print_files(color_on);
+    printf("\n");
 }
 
 Piece board_get(Board *b, int row, int col) {

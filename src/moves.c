@@ -76,11 +76,14 @@ static int queen_ok(Board *b, Move m) {
     return rook_ok(b, m) || bishop_ok(b, m);
 }
 
-static int king_ok(Move m) {
-    int dr = abs(m.to_row - m.from_row);
-    int dc = abs(m.to_col - m.from_col);
-
+static int king_step(int from_row, int from_col, int to_row, int to_col) {
+    int dr = abs(to_row - from_row);
+    int dc = abs(to_col - from_col);
     return dr <= 1 && dc <= 1 && (dr + dc) > 0;
+}
+
+static int king_ok(Move m) {
+    return king_step(m.from_row, m.from_col, m.to_row, m.to_col);
 }
 
 static int kings_touching(Board *b, int row, int col, Color turn) {
@@ -124,7 +127,7 @@ int is_valid_move(Board *b, Move m, Color turn) {
     if (m.from_row == m.to_row && m.from_col == m.to_col)
         return 0;
 
-    // castling is handled by classify_move(), not here 
+    // castling is handled by classify_move(), not here
     if (piece.type == KING && abs(m.to_col - m.from_col) == 2)
         return 0;
 
@@ -165,12 +168,7 @@ int is_square_attacked(Board *b, int row, int col, Color attacker) {
                 case KNIGHT: attacks = knight_ok(m); break;
                 case BISHOP: attacks = bishop_ok(b, m); break;
                 case QUEEN: attacks = queen_ok(b, m); break;
-                case KING: {
-                    int dr = abs(m.to_row - m.from_row);
-                    int dc = abs(m.to_col - m.from_col);
-                    attacks = (dr <= 1 && dc <= 1 && (dr + dc) > 0);
-                    break;
-                }
+                case KING: attacks = king_ok(m); break;
                 default: break;
             }
             if (attacks) return 1;

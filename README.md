@@ -1,17 +1,24 @@
-# Chess
+# شطرنج
 
-Small C chess engine with a terminal UI.
+محرك شطرنج بسيط مكتوب بلغه  C من دون أي مكتبات خارجيه.
 
-## Build
+## المميزات
 
-With `make`:
+- يدعم النقلات بصيغة الإحداثيات مثل `e2e4` و`e2 e4`
+- يدعم صيغة SAN مثل `Nf3` و`O-O` و`exd8=Q`
+- يدعم `undo` وسجل النقلات عبر `history`
+- يدعم عرض Unicode أو ASCII
+
+## البناء
+
+باستخدام `make`:
 
 ```sh
 make
 ./build/chess
 ```
 
-With CMake:
+باستخدام `CMake`:
 
 ```sh
 cmake -S . -B cmake-build
@@ -19,11 +26,9 @@ cmake --build cmake-build
 ./cmake-build/chess
 ```
 
-## Run
+## التشغيل
 
-The program accepts coordinate moves and common SAN-style input.
-
-Examples:
+امثله على نقلات :
 
 ```text
 e2e4
@@ -33,7 +38,7 @@ O-O
 exd8=Q
 ```
 
-Commands:
+الاوامر المتاحه داخل اللعبه بلنسخه الحاليه:
 
 ```text
 undo
@@ -41,17 +46,16 @@ history
 q
 ```
 
-## ASCII Output
+## وضع ASCII
 
-If you want plain ASCII pieces instead of Unicode:
+لتشغيل النسخه الاصليه بدون رموز  Unicode:
 
 ```sh
 CHESS_ASCII=1 ./build/chess
 ```
 
-## Project Layout
+## هيكل المشروع
 
-```text
-src/     engine + cli
-include/ public headers
-```
+## الترخيص
+
+هذا المشروع مرخص تحت `GNU GPL v3` راجع ملف `LICENSE`.

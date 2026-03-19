@@ -8,6 +8,7 @@ static void note_add(char *note, const char *suffix);
 static int fifty_draw(Game *g);
 static int repetition_draw(Game *g);
 static int insufficient_mat(Game *g);
+static void clear_promo(Game *g);
 
 static Color other(Color color) {
     return color == WHITE ? BLACK : WHITE;
@@ -128,7 +129,6 @@ static int can_castle_qs(Game *g, Color c) {
 static void save_snap(Game *g) {
     if (g->move_count >= MAX_HISTORY) return;
     Snapshot *s = &g->history[g->move_count];
-    // todo   compress old snapshots to save memory
     memcpy(&s->board, &g->board, sizeof(Board));
     s->turn = g->current_turn;
     s->state = g->state;
@@ -142,6 +142,24 @@ static void apply_basic_move(Board *b, Move m) {
     piece.has_moved = 1;
     board_set(b, m.to_row, m.to_col, piece);
     board_set(b, m.from_row, m.from_col, empty_piece());
+}
+
+static void apply_move_on(Board *b, Move m, int mtype, Color c) {
+    if (mtype == 1) {
+        int rook_from = (m.to_col > m.from_col) ? 7 : 0;
+        int rook_to = (m.to_col > m.from_col) ? 5 : 3;
+        Move rook = {m.from_row, rook_from, m.from_row, rook_to};
+
+        apply_basic_move(b, m);
+        apply_basic_move(b, rook);
+        return;
+    }
+
+    apply_basic_move(b, m);
+    if (mtype == 2) {
+        int cap_row = (c == WHITE) ? m.to_row + 1 : m.to_row - 1;
+        board_set(b, cap_row, m.to_col, empty_piece());
+    }
 }
 
 static int ep_ok(Board *b, Color turn, int from_row, int from_col, int ep_row, int ep_col) {
@@ -168,8 +186,7 @@ static int ep_ok(Board *b, Color turn, int from_row, int from_col, int ep_row, i
         return 0;
 
     memcpy(&temp, b, sizeof(temp));
-    apply_basic_move(&temp, move);
-    board_set(&temp, cap_row, ep_col, empty_piece());
+    apply_move_on(&temp, move, 2, turn);
     return king_safe_on(&temp, turn);
 }
 
@@ -178,21 +195,102 @@ int simulate_legal(Game *g, Move m, int mtype) {
     Board temp;
     memcpy(&temp, &g->board, sizeof(Board));
 
-    if (mtype == 1) {
-        apply_basic_move(&temp, m);
-        int rf = (m.to_col > m.from_col) ? 7 : 0;
-        int rt = (m.to_col > m.from_col) ? 5 : 3;
-        Move rm = {m.from_row, rf, m.from_row, rt};
-        apply_basic_move(&temp, rm);
-    } else if (mtype == 2) {
-        apply_basic_move(&temp, m);
-        int cr = (c == WHITE) ? m.to_row + 1 : m.to_row - 1;
-        board_set(&temp, cr, m.to_col, empty_piece());
-    } else {
-        apply_basic_move(&temp, m);
-    }
-
+    apply_move_on(&temp, m, mtype, c);
     return king_safe_on(&temp, c);
+}
+
+static void mark_alt(Game *g, Piece piece, Move m, int row, int col,
+                     int *has_other, int *same_file, int *same_rank) {
+    if (!board_in_bounds(row, col))
+        return;
+    if (row == m.from_row && col == m.from_col)
+        return;
+
+    Piece alt = board_get(&g->board, row, col);
+    if (alt.type != piece.type || alt.color != piece.color)
+        return;
+
+    Move test = {row, col, m.to_row, m.to_col};
+    if (!is_move_legal_full(g, test))
+        return;
+
+    *has_other = 1;
+    if (col == m.from_col)
+        *same_file = 1;
+    if (row == m.from_row)
+        *same_rank = 1;
+}
+
+static void scan_jump_alts(Game *g, Piece piece, Move m, const int step[][2], int count,
+                           int *has_other, int *same_file, int *same_rank) {
+    for (int i = 0; i < count; i++) {
+        int row = m.to_row + step[i][0];
+        int col = m.to_col + step[i][1];
+        mark_alt(g, piece, m, row, col, has_other, same_file, same_rank);
+    }
+}
+
+static void scan_slide_alts(Game *g, Piece piece, Move m, const int dirs[][2], int count,
+                            int *has_other, int *same_file, int *same_rank) {
+    for (int i = 0; i < count; i++) {
+        int row = m.to_row + dirs[i][0];
+        int col = m.to_col + dirs[i][1];
+
+        while (board_in_bounds(row, col)) {
+            Piece alt = board_get(&g->board, row, col);
+            if (alt.type != EMPTY) {
+                mark_alt(g, piece, m, row, col, has_other, same_file, same_rank);
+                break;
+            }
+            row += dirs[i][0];
+            col += dirs[i][1];
+        }
+    }
+}
+
+static void find_alts(Game *g, Piece piece, Move m, int *has_other, int *same_file, int *same_rank) {
+    static const int knight_step[8][2] = {
+        {-2, -1}, {-2, 1}, {-1, -2}, {-1, 2},
+        {1, -2}, {1, 2}, {2, -1}, {2, 1}
+    };
+    static const int king_step[8][2] = {
+        {-1, -1}, {-1, 0}, {-1, 1}, {0, -1},
+        {0, 1}, {1, -1}, {1, 0}, {1, 1}
+    };
+    static const int rook_dirs[4][2] = {
+        {-1, 0}, {1, 0}, {0, -1}, {0, 1}
+    };
+    static const int bishop_dirs[4][2] = {
+        {-1, -1}, {-1, 1}, {1, -1}, {1, 1}
+    };
+    static const int queen_dirs[8][2] = {
+        {-1, 0}, {1, 0}, {0, -1}, {0, 1},
+        {-1, -1}, {-1, 1}, {1, -1}, {1, 1}
+    };
+
+    *has_other = 0;
+    *same_file = 0;
+    *same_rank = 0;
+
+    switch (piece.type) {
+        case KNIGHT:
+            scan_jump_alts(g, piece, m, knight_step, 8, has_other, same_file, same_rank);
+            break;
+        case KING:
+            scan_jump_alts(g, piece, m, king_step, 8, has_other, same_file, same_rank);
+            break;
+        case ROOK:
+            scan_slide_alts(g, piece, m, rook_dirs, 4, has_other, same_file, same_rank);
+            break;
+        case BISHOP:
+            scan_slide_alts(g, piece, m, bishop_dirs, 4, has_other, same_file, same_rank);
+            break;
+        case QUEEN:
+            scan_slide_alts(g, piece, m, queen_dirs, 8, has_other, same_file, same_rank);
+            break;
+        default:
+            break;
+    }
 }
 
 int classify_move(Game *g, Move m) {
@@ -208,7 +306,6 @@ int classify_move(Game *g, Move m) {
     if (target.type != EMPTY && target.color == c)
         return -1;
 
-    // castling 
     if (piece.type == KING && abs(m.to_col - m.from_col) == 2 && m.from_row == m.to_row) {
         int ks = (m.to_col > m.from_col);
         if (ks && can_castle_ks(g, c)) return 1;
@@ -216,7 +313,6 @@ int classify_move(Game *g, Move m) {
         return -1;
     }
 
-    // en passant 
     if (piece.type == PAWN && target.type == EMPTY &&
         m.to_row == g->ep_row && m.to_col == g->ep_col &&
         abs(m.to_col - m.from_col) == 1 &&
@@ -260,22 +356,12 @@ static void build_notation(Game *g, Move m, int mtype, char *out, size_t out_siz
         note_put(out, out_size, &idx, rank_ch(m.to_row));
     } else {
         const char names[] = "??RNBQK";
-        note_put(out, out_size, &idx, names[piece.type]);
+        int has_other;
+        int same_file;
+        int same_rank;
 
-        // disambiguation
-        int has_other = 0, same_file = 0, same_rank = 0;
-        for (int r = 0; r < BOARD_SIZE; r++) {
-            for (int c = 0; c < BOARD_SIZE; c++) {
-                if (r == m.from_row && c == m.from_col) continue;
-                Piece alt = board_get(&g->board, r, c);
-                if (alt.type != piece.type || alt.color != piece.color) continue;
-                Move test = {r, c, m.to_row, m.to_col};
-                if (!is_move_legal_full(g, test)) continue;
-                has_other = 1;
-                if (c == m.from_col) same_file = 1;
-                if (r == m.from_row) same_rank = 1;
-            }
-        }
+        note_put(out, out_size, &idx, names[piece.type]);
+        find_alts(g, piece, m, &has_other, &same_file, &same_rank);
 
         if (has_other) {
             if (!same_file)
@@ -295,7 +381,6 @@ static void build_notation(Game *g, Move m, int mtype, char *out, size_t out_siz
         note_put(out, out_size, &idx, rank_ch(m.to_row));
     }
 }
-// This is a bit redundant with is_move_legal_full but handles some special cases for disambiguation and such
 int game_make_move(Game *g, Move m) {
     if (g->needs_promotion) {
         printf("Finish promotion first.\n");
@@ -338,20 +423,7 @@ int game_make_move(Game *g, Move m) {
     int capture = board_get(&g->board, m.to_row, m.to_col).type != EMPTY || mtype == 2;
 
     save_snap(g);
-
-    if (mtype == 1) {
-        apply_basic_move(&g->board, m);
-        int rf = (m.to_col > m.from_col) ? 7 : 0;
-        int rt = (m.to_col > m.from_col) ? 5 : 3;
-        Move rm = {m.from_row, rf, m.from_row, rt};
-        apply_basic_move(&g->board, rm);
-    } else if (mtype == 2) {
-        apply_basic_move(&g->board, m);
-        int cr = (c == WHITE) ? m.to_row + 1 : m.to_row - 1;
-        board_set(&g->board, cr, m.to_col, empty_piece());
-    } else {
-        apply_basic_move(&g->board, m);
-    }
+    apply_move_on(&g->board, m, mtype, c);
 
     if (piece.type == PAWN && abs(m.to_row - m.from_row) == 2) {
         g->ep_row = (m.from_row + m.to_row) / 2;
@@ -406,18 +478,14 @@ void game_promote(Game *g, PieceType type) {
     Piece pawn = board_get(&g->board, g->promo_row, g->promo_col);
     if (pawn.type != PAWN || (pawn.color != WHITE && pawn.color != BLACK)) {
         printf("Promotion state invalid.\n");
-        g->needs_promotion = 0;
-        g->promo_row = -1;
-        g->promo_col = -1;
+        clear_promo(g);
         return;
     }
 
     Piece promoted = make_piece(type, pawn.color);
     promoted.has_moved = 1;
     board_set(&g->board, g->promo_row, g->promo_col, promoted);
-    g->needs_promotion = 0;
-    g->promo_row = -1;
-    g->promo_col = -1;
+    clear_promo(g);
 
     int idx = g->move_count;
     char suffix[4] = "=Q";
@@ -446,10 +514,7 @@ void game_promote(Game *g, PieceType type) {
 
 int game_undo(Game *g) {
     if (g->needs_promotion) {
-        // Promotion does not increment move_count until a piece is chosen.
-        g->needs_promotion = 0;
-        g->promo_row = -1;
-        g->promo_col = -1;
+        clear_promo(g);
     } else if (g->move_count > 0) {
         g->move_count--;
     } else {
@@ -464,10 +529,14 @@ int game_undo(Game *g) {
     g->ep_row = s->ep_row;
     g->ep_col = s->ep_col;
     g->halfmove_clock = s->halfmove_clock;
+    clear_promo(g);
+    return 1;
+}
+
+static void clear_promo(Game *g) {
     g->needs_promotion = 0;
     g->promo_row = -1;
     g->promo_col = -1;
-    return 1;
 }
 
 static int is_move_legal_full(Game *g, Move m) {
@@ -540,7 +609,6 @@ static int has_any_legal_move(Game *g, Color c) {
                                 return 1;
                         }
                     }
-                    // try castling moves too
                     Move ks = {row, col, row, col + 2};
                     Move qs = {row, col, row, col - 2};
                     if (board_in_bounds(row, col + 2) && is_move_legal_for_color(g, ks, c))
@@ -656,8 +724,6 @@ static void note_add(char *note, const char *suffix) {
     note[len + suffix_len] = '\0';
 }
 
-// draw detection  this whole section is kinda ugly but works 
-
 static int square_color(int row, int col) {
     return (row + col) % 2;
 }
@@ -767,12 +833,12 @@ static int repetition_draw(Game *g) {
 }
 
 static int insufficient_mat(Game *g) {
-    int white_knights = 0;
-    int black_knights = 0;
-    int white_light_bishops = 0;
-    int white_dark_bishops = 0;
-    int black_light_bishops = 0;
-    int black_dark_bishops = 0;
+    int w_kn = 0;
+    int b_kn = 0;
+    int w_light = 0;
+    int w_dark = 0;
+    int b_light = 0;
+    int b_dark = 0;
 
     for (int row = 0; row < BOARD_SIZE; row++) {
         for (int col = 0; col < BOARD_SIZE; col++) {
@@ -785,20 +851,20 @@ static int insufficient_mat(Game *g) {
 
             if (p.type == KNIGHT) {
                 if (p.color == WHITE)
-                    white_knights++;
+                    w_kn++;
                 else
-                    black_knights++;
+                    b_kn++;
                 continue;
             }
 
             if (p.type == BISHOP) {
                 int light = square_color(row, col) == 0;
                 if (p.color == WHITE) {
-                    if (light) white_light_bishops++;
-                    else white_dark_bishops++;
+                    if (light) w_light++;
+                    else w_dark++;
                 } else {
-                    if (light) black_light_bishops++;
-                    else black_dark_bishops++;
+                    if (light) b_light++;
+                    else b_dark++;
                 }
                 continue;
             }
@@ -808,22 +874,22 @@ static int insufficient_mat(Game *g) {
     }
 
     {
-        int white_bishops = white_light_bishops + white_dark_bishops;
-        int black_bishops = black_light_bishops + black_dark_bishops;
-        int white_minors = white_knights + white_bishops;
-        int black_minors = black_knights + black_bishops;
-        int total_minors = white_minors + black_minors;
+        int w_bi = w_light + w_dark;
+        int b_bi = b_light + b_dark;
+        int w_minor = w_kn + w_bi;
+        int b_minor = b_kn + b_bi;
+        int total_minor = w_minor + b_minor;
 
-        if (total_minors == 0)
+        if (total_minor == 0)
             return 1;
 
-        if (total_minors == 1)
+        if (total_minor == 1)
             return 1;
 
-        if (white_knights == 0 && black_knights == 0 &&
-            white_bishops == 1 && black_bishops == 1 &&
-            ((white_light_bishops == 1 && black_light_bishops == 1) ||
-             (white_dark_bishops == 1 && black_dark_bishops == 1)))
+        if (w_kn == 0 && b_kn == 0 &&
+            w_bi == 1 && b_bi == 1 &&
+            ((w_light == 1 && b_light == 1) ||
+             (w_dark == 1 && b_dark == 1)))
             return 1;
     }
 
